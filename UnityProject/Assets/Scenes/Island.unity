@@ -151,6 +151,7 @@ MonoBehaviour:
   surfaceShader: {fileID: 4800000, guid: f180d282224d4d149950cb1fafdbd56a, type: 3}
   standardShader: {fileID: 46, guid: 0000000000000000f000000000000000, type: 0}
   skyShader: {fileID: 106, guid: 0000000000000000f000000000000000, type: 0}
+  oceanShader: {fileID: 4800000, guid: 0bc8efde90f2cb9439d95c92822037e4, type: 3}
 --- !u!4 &790736547
 Transform:
   m_ObjectHideFlags: 0

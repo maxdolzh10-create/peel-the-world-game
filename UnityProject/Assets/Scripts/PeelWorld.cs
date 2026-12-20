@@ -7,19 +7,23 @@ public partial class PeelGame
         new Color(.32f,.68f,.36f), new Color(.84f,.67f,.33f),
         new Color(.28f,.68f,.64f), new Color(.49f,.65f,.38f)
     };
-    Color FilmColor(int x, int z)
+    Color FilmColor(float x, float z)
     {
-        float v = ((x * 17 + z * 31 + x*z*3) % 13) / 280f;
-        return new Color(.47f+v,.54f+v,.55f+v);
+        float v=(Mathf.PerlinNoise(x*.075f,z*.075f)-.5f)*.055f;
+        Color c=biome==1 ? new Color(.66f,.43f,.27f) : biome==2 ? new Color(.49f,.65f,.73f) : new Color(.34f,.42f,.44f);
+        return c+new Color(v,v,v,0);
     }
-    Color LandColor(int x, int z)
+    Color LandColor(float x, float z)
     {
-        int zone = (x >= N/2 ? 1 : 0) + (z >= N/2 ? 2 : 0);
-        Color c = land[zone];
+        float u=Mathf.SmoothStep(0,1,Mathf.InverseLerp(N/2-9,N/2+9,x));
+        float w=Mathf.SmoothStep(0,1,Mathf.InverseLerp(N/2-9,N/2+9,z));
+        Color c=Color.Lerp(Color.Lerp(land[0],land[1],u),Color.Lerp(land[2],land[3],u),w);
         float roadX=N/2+Mathf.Sin((z-N/2)*.055f)*8;
         float roadZ=N/2+Mathf.Sin((x-N/2)*.05f)*7;
-        if (Mathf.Abs(x-roadX)<2 || Mathf.Abs(z-roadZ)<1.5f) c = new Color(.77f,.65f,.43f);
-        float v = Mathf.Sin(x*.22f)*Mathf.Cos(z*.17f)*.045f + ((x*13+z*7+x*z*11)%17-8)*.003f;
+        float edge=(Mathf.PerlinNoise(x*.35f,z*.35f)-.5f)*.55f;
+        float distance=Mathf.Min(Mathf.Abs(x-roadX)-2,Mathf.Abs(z-roadZ)-1.5f)+edge;
+        c=Color.Lerp(new Color(.77f,.65f,.43f),c,Mathf.SmoothStep(0,1,Mathf.InverseLerp(-.2f,.7f,distance)));
+        float v=(Mathf.PerlinNoise(x*.13f,z*.13f)-.5f)*.09f+(Mathf.PerlinNoise(x*.48f,z*.48f)-.5f)*.035f;
         return c + new Color(v,v,v,0);
     }
     Material Solid(Color c)
@@ -38,14 +42,25 @@ public partial class PeelGame
         g.transform.SetParent(parent, false);
         g.transform.position = pos; g.transform.localScale = scale;
         g.GetComponent<Renderer>().sharedMaterial = Solid(color);
-        if (!collider) { var col = g.GetComponent<Collider>(); if (col) Destroy(col); }
+        if (!collider)
+        {
+            var col=g.GetComponent<Collider>();
+            if(col) { if(Application.isPlaying) Destroy(col); else DestroyImmediate(col); }
+        }
         return g;
     }
     void CreateWorld()
     {
         Shader shader = surfaceShader ? surfaceShader : Shader.Find("Peel/Surface");
-        surface = new Material(shader); filmMat = new Material(shader);
-        filmMat.SetFloat("_Glossiness", .58f); filmMat.SetFloat("_Film",1);
+        surface = new Material(shader); filmMat = new Material(shader); groundMat = new Material(shader);
+        var detail=Resources.Load<Texture2D>("surface_detail");
+        if(detail)
+        {
+            surface.SetTexture("_DetailTex",detail); filmMat.SetTexture("_DetailTex",detail);
+            groundMat.SetTexture("_DetailTex",detail);
+        }
+        groundMat.SetFloat("_Ground",1);
+        filmMat.SetFloat("_Glossiness", .30f); filmMat.SetFloat("_Film",1);
         plain = Solid(new Color(.2f,.25f,.28f));
         RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
         RenderSettings.ambientSkyColor = new Color(.72f,.81f,.94f);
@@ -57,19 +72,22 @@ public partial class PeelGame
         if(skyShader)
         {
             var sky=new Material(skyShader);
-            sky.SetFloat("_AtmosphereThickness",.85f);
+            sky.SetFloat("_AtmosphereThickness",.90f);
             sky.SetFloat("_SunSize",.035f);
-            sky.SetFloat("_Exposure",1.25f);
+            sky.SetFloat("_Exposure",1.7f);
             RenderSettings.skybox=sky;
         }
-        QualitySettings.shadowDistance=75;
+        QualitySettings.antiAliasing=4;
+        QualitySettings.shadowCascades=4;
+        QualitySettings.shadowResolution=ShadowResolution.High;
+        QualitySettings.shadowDistance=85;
         QualitySettings.shadows=ShadowQuality.All;
         var sun = new GameObject("Island sunlight").AddComponent<Light>();
-        sun.type = LightType.Directional; sun.intensity = 1.15f;
+        sun.type = LightType.Directional; sun.intensity = 1.1f;
         sun.color = new Color(1,.92f,.77f); sun.shadows = LightShadows.Soft;
         sun.transform.rotation = Quaternion.Euler(48,-32,0); RenderSettings.sun = sun;
         Shape(PrimitiveType.Cube, new Vector3(0,-.99f,0), new Vector3(N,1.9f,N), new Color(.40f,.35f,.25f), null, true);
-        Shape(PrimitiveType.Cube, new Vector3(0,-2.8f,0), new Vector3(900,.15f,900), new Color(.12f,.48f,.59f));
+        CreateOcean(detail);
         for (int z=0;z<N/Chunk;z++) for (int x=0;x<N/Chunk;x++)
         {
             MakeGrid(x,z,false);
@@ -84,7 +102,7 @@ public partial class PeelGame
     {
         var go = new GameObject((film ? "Film " : "Terrain ") + cx + "," + cz);
         var mf = go.AddComponent<MeshFilter>();
-        go.AddComponent<MeshRenderer>().sharedMaterial = film ? filmMat : surface;
+        go.AddComponent<MeshRenderer>().sharedMaterial = film ? filmMat : groundMat;
         mf.sharedMesh = GridMesh(cx,cz,film);
         return mf;
     }
@@ -94,16 +112,21 @@ public partial class PeelGame
         for (int z=cz*Chunk;z<(cz+1)*Chunk;z++) for (int x=cx*Chunk;x<(cx+1)*Chunk;x++)
         {
             if (film && peeled[Index(x,z)]) continue;
-            float a=x-Half, b=z-Half, gap=film ? .002f : 0, y=film ? .065f : .002f;
-            Color c = film ? FilmColor(x,z) : LandColor(x,z);
+            float a=x-Half, b=z-Half, y=film ? .065f : .002f;
             int i=v.Count;
-            v.Add(new Vector3(a+gap,y,b+gap)); v.Add(new Vector3(a+gap,y,b+1-gap));
-            v.Add(new Vector3(a+1-gap,y,b+1-gap)); v.Add(new Vector3(a+1-gap,y,b+gap));
-            for (int k=0;k<4;k++) colors.Add(c);
+            v.Add(new Vector3(a,y,b)); v.Add(new Vector3(a,y,b+1));
+            v.Add(new Vector3(a+1,y,b+1)); v.Add(new Vector3(a+1,y,b));
+            colors.Add(film?FilmColor(x,z):LandColor(x,z));
+            colors.Add(film?FilmColor(x,z+1):LandColor(x,z+1));
+            colors.Add(film?FilmColor(x+1,z+1):LandColor(x+1,z+1));
+            colors.Add(film?FilmColor(x+1,z):LandColor(x+1,z));
             tris.Add(i); tris.Add(i+1); tris.Add(i+2); tris.Add(i); tris.Add(i+2); tris.Add(i+3);
         }
         Mesh mesh = new Mesh(); mesh.SetVertices(v); mesh.SetColors(colors); mesh.SetTriangles(tris,0);
-        mesh.RecalculateNormals(); mesh.RecalculateBounds(); return mesh;
+        mesh.RecalculateNormals();
+        var tangents=new List<Vector4>(v.Count);
+        for(int i=0;i<v.Count;i++) tangents.Add(new Vector4(1,0,0,-1));
+        mesh.SetTangents(tangents); mesh.RecalculateBounds(); return mesh;
     }
     void RebuildFilm(int cx, int cz)
     {
@@ -114,6 +137,12 @@ public partial class PeelGame
     {
         station = new GameObject("Recycling station").transform;
         station.position = new Vector3(0,0,-18);
+        if(PlaceYume("Station",station.position,.9f,station))
+        {
+            var collider=station.gameObject.AddComponent<BoxCollider>();
+            collider.center=new Vector3(0,1.20f,0); collider.size=new Vector3(2.5f,2.4f,1.5f);
+            return;
+        }
         Color teal=new Color(.08f,.53f,.52f), gold=new Color(1,.68f,.19f);
         Shape(PrimitiveType.Cube,station.position+Vector3.up*.12f,new Vector3(4,.24f,3),plain.color);
         Shape(PrimitiveType.Cube,station.position+Vector3.up*.9f,new Vector3(2.5f,1.5f,1.6f),teal,null,true);
@@ -121,9 +150,12 @@ public partial class PeelGame
         Shape(PrimitiveType.Cube,station.position+new Vector3(0,1.1f,-.83f),new Vector3(1.7f,.52f,.06f),new Color(.14f,.25f,.29f));
         for(int i=-1;i<=1;i++) Shape(PrimitiveType.Sphere,station.position+new Vector3(i*.46f,1.1f,-.89f),Vector3.one*.19f,gold);
         Shape(PrimitiveType.Cylinder,station.position+new Vector3(1.5f,1.3f,0),new Vector3(.24f,1.3f,.24f),teal);
+        CreateStationDetails();
     }
     void CreateArtifact()
     {
+        var journal=PlaceYume("Journal",Cell(N/2,N/2+6,.09f),.22f);
+        if(journal) { artifact=journal.transform; return; }
         artifact=Shape(PrimitiveType.Cube,Cell(N/2,N/2+6,.32f),new Vector3(.65f,.22f,.48f),new Color(1,.66f,.12f)).transform;
         artifact.name="Island journal";
     }
@@ -133,6 +165,13 @@ public partial class PeelGame
     }
     void CreateMotor(Vector2Int p)
     {
+        var reel=PlaceYume("AutoReel",Cell(p.x,p.y,.075f),.63f);
+        if(reel)
+        {
+            var drum=reel.transform.Find("Drum_X");
+            if(drum) reelDrums.Add(drum);
+            return;
+        }
         Vector3 v=Cell(p.x,p.y,.22f);
         Color c=new Color(.95f,.48f,.13f);
         Shape(PrimitiveType.Cylinder,v,new Vector3(.7f,.2f,.7f),plain.color);
@@ -153,14 +192,19 @@ public partial class PeelGame
         var cam=new GameObject("First person camera"); cam.transform.SetParent(player,false); cam.transform.localPosition=Vector3.up*1.62f;
         cam.transform.localRotation=Quaternion.Euler(pitch,0,0);
         eyes=cam.AddComponent<Camera>(); eyes.fieldOfView=70; eyes.nearClipPlane=.07f;
+        eyes.allowHDR=true; eyes.allowMSAA=true;
         eyes.clearFlags=skyShader ? CameraClearFlags.Skybox : CameraClearFlags.SolidColor; eyes.backgroundColor=RenderSettings.fogColor;
         cam.AddComponent<AudioListener>();
         hand=new GameObject("Scraper").transform;
         hand.SetParent(cam.transform,false); hand.localPosition=new Vector3(.43f,-.35f,.7f);
-        var grip=Shape(PrimitiveType.Cylinder,Vector3.zero,new Vector3(.075f,.22f,.075f),new Color(.12f,.29f,.30f),hand);
-        grip.transform.localPosition=new Vector3(0,-.07f,0); grip.transform.localRotation=Quaternion.Euler(55,0,-18);
-        var blade=Shape(PrimitiveType.Cube,Vector3.zero,new Vector3(.24f,.035f,.15f),new Color(.75f,.81f,.82f),hand);
-        blade.transform.localPosition=new Vector3(.02f,.06f,.15f); blade.transform.localRotation=Quaternion.Euler(25,0,-12);
+        if(!AttachScraper(hand))
+        {
+            var grip=Shape(PrimitiveType.Cylinder,Vector3.zero,new Vector3(.075f,.22f,.075f),new Color(.12f,.29f,.30f),hand);
+            grip.transform.localPosition=new Vector3(0,-.07f,0); grip.transform.localRotation=Quaternion.Euler(55,0,-18);
+            var blade=Shape(PrimitiveType.Cube,Vector3.zero,new Vector3(.24f,.035f,.15f),new Color(.75f,.81f,.82f),hand);
+            blade.transform.localPosition=new Vector3(.02f,.06f,.15f); blade.transform.localRotation=Quaternion.Euler(25,0,-12);
+            CreateToolDetails();
+        }
     }
 }
 

@@ -8,6 +8,25 @@ using UnityEngine.Rendering;
 public static class IslandSetup
 {
     static bool smallBuild;
+    static bool visualBuild;
+    [MenuItem("Peel the World/Build Windows with MK-II")]
+    public static void BuildVisualWindows()
+    {
+        VisualAssets.Generate();
+        YumeImporter.Generate();
+        ScraperImporter.Generate();
+        var scene=EditorSceneManager.OpenScene("Assets/Scenes/Island.unity");
+        var game=Object.FindFirstObjectByType<PeelGame>();
+        if(!game) throw new System.Exception("PeelGame missing from scene");
+        game.oceanShader=Shader.Find("Peel/Ocean");
+        game.skyShader=Shader.Find("Skybox/Procedural");
+        if(!game.oceanShader) throw new System.Exception("Ocean shader missing");
+        EditorUtility.SetDirty(game);
+        EditorSceneManager.MarkSceneDirty(scene);
+        EditorSceneManager.SaveScene(scene);
+        visualBuild=true;
+        BuildWindows();
+    }
     public static void BuildSmallWindows()
     {
         smallBuild=true;
@@ -53,7 +72,7 @@ public static class IslandSetup
     public static void BuildWindows()
     {
         string output = Path.GetFullPath(Path.Combine(Application.dataPath,
-            smallBuild ? "../../PeelTheWorld-Windows-small" : "../../PeelTheWorld-Windows-v2"));
+            visualBuild ? "../../PeelTheWorld-Windows-MKII" : smallBuild ? "../../PeelTheWorld-Windows-small" : "../../PeelTheWorld-Windows-v2"));
         Directory.CreateDirectory(output);
         var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions {
             scenes = new[] { "Assets/Scenes/Island.unity" },

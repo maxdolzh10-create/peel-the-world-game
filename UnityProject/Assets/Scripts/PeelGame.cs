@@ -5,12 +5,13 @@ using UnityEngine;
 
 public partial class PeelGame : MonoBehaviour
 {
-    public Shader surfaceShader, standardShader, skyShader;
+    public Shader surfaceShader, standardShader, skyShader, oceanShader;
     const int N = 144, Total = N * N, Chunk = 12;
     const float Half = N / 2f;
     [Serializable] public class SaveData
     {
         public string cells;
+        public int cutter, drill, courier;
         public int coins = 20, bag, tool, capacity, motors, artifact, sold;
         public int speed, reach, value, sprint, motorPower, motorSpeed, motorRange, motorSlots;
         public float[] motorPositions;
@@ -30,7 +31,7 @@ public partial class PeelGame : MonoBehaviour
     float yaw, pitch, fall, peelTimer, motorTimer, saveTimer, noticeTimer;
     string notice = "";
     bool shop, confirmReset, completed, initialized;
-    Material surface, filmMat, plain, waterMat;
+    Material surface, filmMat, groundMat, plain, waterMat;
     readonly Dictionary<Color32, Material> mats = new Dictionary<Color32, Material>();
     Transform station, artifact;
     bool hasTarget;
@@ -38,16 +39,17 @@ public partial class PeelGame : MonoBehaviour
     AudioClip peelSound, coinSound;
     Vector2Int target;
     Vector3 hitPoint;
-    string SavePath => Path.Combine(Application.persistentDataPath, "island.json");
+    string SavePath => Path.Combine(Application.persistentDataPath, biome==0 ? "island.json" : "island"+biome+".json");
     int BagLimit => 16 + data.capacity * 24;
     int Width => 1 + data.tool / 2;
     int Depth => 1 + data.tool;
-    int Price => 2 + data.tool + data.value * 2;
+    int Price => 2 + biome + data.tool + data.value * 2 + Mathf.Min(6,data.sold/250);
     float DistToStation => Vector3.Distance(new Vector3(player.position.x, 0, player.position.z), station.position);
     public float Progress => (float)cleared / Total;
 
     void Start()
     {
+        PrepareBiome();
         Load();
         if (data.cells == null)
             for (int z=N/2-20;z<=N/2-17;z++) for (int x=N/2-2;x<=N/2+1;x++)
@@ -56,16 +58,21 @@ public partial class PeelGame : MonoBehaviour
         CreatePlayer();
         CreateAudio();
         initialized = true;
-        LockCursor(true);
+        LaunchMenu();
         Say("Удерживай ЛКМ на плёнке. F у станции — сдать материал.");
     }
     void Load()
     {
+        ReadSlot(SavePath);
+        if(data.cells==null) ReadSlot(SavePath+".bak");
+    }
+    void ReadSlot(string path)
+    {
         try
         {
-            if (File.Exists(SavePath))
+            if (File.Exists(path))
             {
-                var s = JsonUtility.FromJson<SaveData>(File.ReadAllText(SavePath));
+                var s = JsonUtility.FromJson<SaveData>(File.ReadAllText(path));
                 if (s != null && s.cells != null && s.cells.Length == 48*48)
                 {
                     char[] migrated = new string('0',Total).ToCharArray();
@@ -91,9 +98,9 @@ public partial class PeelGame : MonoBehaviour
         }
         catch (Exception e) { Debug.LogWarning("Save could not be loaded: " + e.Message); }
     }
-    void Save()
+    bool Save()
     {
-        if (!initialized) return;
+        if (!initialized) return false;
         try
         {
             char[] chars = new char[Total];
@@ -103,9 +110,13 @@ public partial class PeelGame : MonoBehaviour
             for (int i = 0; i < motorCells.Count; i++)
             { data.motorPositions[i * 2] = motorCells[i].x; data.motorPositions[i * 2 + 1] = motorCells[i].y; }
             data.position = player.position; data.yaw = yaw; data.pitch = pitch; data.hasPosition = true;
-            File.WriteAllText(SavePath, JsonUtility.ToJson(data));
+            string temp=SavePath+".tmp";
+            File.WriteAllText(temp, JsonUtility.ToJson(data));
+            if(File.Exists(SavePath)) File.Replace(temp, SavePath, SavePath+".bak");
+            else File.Move(temp,SavePath);
+            return true;
         }
-        catch (Exception e) { Debug.LogWarning("Save failed: " + e.Message); }
+        catch (Exception e) { Debug.LogWarning("Save failed: " + e.Message); Say("Ошибка сохранения"); return false; }
     }
     void OnApplicationQuit() => Save();
     void OnApplicationPause(bool paused) { if (paused) Save(); }
@@ -118,14 +129,23 @@ public partial class PeelGame : MonoBehaviour
     void Update()
     {
         if (!initialized) return;
+        if(Input.GetKeyDown(KeyCode.Escape)) {
+            if(shop) { shop=false; LockCursor(true); }
+            else if(panel!=0) panel=0;
+            else { menu=!menu; LockCursor(!menu); if(menu) Save(); }
+            return;
+        }
+        if(menu) return;
         float dt = Time.deltaTime;
+        UpdateReels(dt);
+        Atmosphere(dt);
         noticeTimer -= dt; peelTimer -= dt; motorTimer -= dt; saveTimer += dt;
-        if (Input.GetKeyDown(KeyCode.Tab) || Input.GetKeyDown(KeyCode.Escape))
+        if (Input.GetKeyDown(KeyCode.Tab))
         { shop = !shop; confirmReset = false; LockCursor(!shop); }
         if (!shop)
         {
-            yaw += Input.GetAxisRaw("Mouse X") * 2.1f;
-            pitch = Mathf.Clamp(pitch - Input.GetAxisRaw("Mouse Y") * 2.1f, -82, 82);
+            yaw += Input.GetAxisRaw("Mouse X") * sensitivity;
+            pitch = Mathf.Clamp(pitch - Input.GetAxisRaw("Mouse Y") * sensitivity, -82, 82);
             player.rotation = Quaternion.Euler(0, yaw, 0);
             eyes.transform.localRotation = Quaternion.Euler(pitch, 0, 0);
             Vector3 move = player.right * Input.GetAxisRaw("Horizontal") + player.forward * Input.GetAxisRaw("Vertical");
@@ -136,13 +156,18 @@ public partial class PeelGame : MonoBehaviour
             controller.Move((move * (Input.GetKey(KeyCode.LeftShift) ? 6 + data.sprint*.65f : 3.8f) + Vector3.up * fall) * dt);
             if (player.position.y < -10) { controller.enabled = false; player.position = new Vector3(0, 1, -21); controller.enabled = true; fall = 0; }
             UpdateTarget();
+            if(Input.GetMouseButtonDown(1) && hasTarget && data.drill>0 && peelTimer<=0 && data.bag<BagLimit) {
+                int r=data.drill+1;
+                int n=PeelArea(target-new Vector2Int(r,0),Vector2Int.right,2*r+1,2*r+1,BagLimit-data.bag);
+                data.bag+=n; peelTimer=1.5f; PlaySound(pulse); AnimatePeel(hitPoint,Direction());
+            }
             if (Input.GetMouseButton(0) && hasTarget && peelTimer <= 0)
             {
                 if (data.bag >= BagLimit) { Say("Рюкзак полон. Сдай плёнку у станции."); peelTimer = 1; }
                 else
                 {
                     Vector2Int dir = Direction();
-                    int count = PeelArea(target, dir, Width, Depth, BagLimit - data.bag);
+                    int count = PeelArea(target, dir, Width+data.cutter*2, Depth, BagLimit - data.bag);
                     data.bag += count;
                     peelTimer = Mathf.Max(.075f, .32f - data.tool * .015f - data.speed * .025f);
                     if (count > 0) { AnimatePeel(hitPoint, dir); PlaySound(peelSound); }
@@ -157,6 +182,7 @@ public partial class PeelGame : MonoBehaviour
             if (Input.GetKeyDown(KeyCode.Q)) PlaceMotor();
         }
         else hasTarget = false;
+        if(data.courier>0 && data.bag>=BagLimit) Sell();
         if (motorTimer <= 0)
         {
             motorTimer = Mathf.Max(.25f, 1.2f-data.motorSpeed*.14f);
@@ -218,7 +244,7 @@ public partial class PeelGame : MonoBehaviour
     void Sell()
     {
         if (data.bag == 0) { Say("Рюкзак пуст."); return; }
-        int earned = data.bag * Price;
+        int earned = data.bag * Price + ((data.sold+data.bag)/100-data.sold/100)*150;
         data.coins += earned; data.sold += data.bag; data.bag = 0;
         PlaySound(coinSound);
         Say("Материал сдан. +" + earned + " жетонов."); Save();
@@ -235,7 +261,7 @@ public partial class PeelGame : MonoBehaviour
     bool ArtifactVisible() => peeled[Index(N/2, N/2+6)] || Progress >= .65f;
     void CollectArtifact()
     {
-        data.artifact = 1; Say("Найден журнал острова! Осталось завершить очистку."); Save();
+        PlaySound(pulse); data.coins+=500; data.artifact = 1; Say("Найден журнал острова! Осталось завершить очистку."); Save();
     }
     void CreateAudio()
     {
